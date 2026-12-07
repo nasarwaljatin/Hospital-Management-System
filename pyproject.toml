@@ -1,0 +1,17 @@
+[project]
+name = "hospital-management-system"
+version = "1.0.0"
+description = "Hospital administration system: patients, doctors, appointments, treatments, billing and ward admissions."
+requires-python = ">=3.10"
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+ignore = ["B008"]  # FastAPI's Depends() in defaults is idiomatic
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+filterwarnings = ["ignore::DeprecationWarning"]

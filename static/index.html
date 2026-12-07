@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hospital Management System</title>
+<style>
+  :root { --bg:#f5f7fa; --card:#fff; --ink:#1d2733; --muted:#64748b; --accent:#0f766e; --bad:#b91c1c; --line:#e2e8f0; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; background:var(--bg); color:var(--ink); }
+  header { background:var(--accent); color:#fff; padding:14px 24px; display:flex; justify-content:space-between; align-items:center; }
+  header h1 { font-size:18px; margin:0; }
+  main { max-width:1100px; margin:24px auto; padding:0 16px; display:grid; gap:16px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px 20px; }
+  .card h2 { font-size:15px; margin:0 0 12px; }
+  .stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:12px; }
+  .stat { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:12px 16px; }
+  .stat b { display:block; font-size:22px; font-variant-numeric:tabular-nums; }
+  .stat span { color:var(--muted); font-size:13px; }
+  table { width:100%; border-collapse:collapse; font-size:14px; }
+  th, td { text-align:left; padding:6px 8px; border-bottom:1px solid var(--line); }
+  th { color:var(--muted); font-weight:600; }
+  td.num { text-align:right; font-variant-numeric:tabular-nums; }
+  form { display:flex; flex-wrap:wrap; gap:8px; align-items:end; }
+  label { display:flex; flex-direction:column; font-size:13px; color:var(--muted); gap:2px; }
+  input, select, button { font:inherit; padding:6px 10px; border:1px solid var(--line); border-radius:6px; }
+  button { background:var(--accent); color:#fff; border:none; cursor:pointer; }
+  button.link { background:none; color:#fff; text-decoration:underline; }
+  .msg { min-height:1.5em; font-size:14px; }
+  .msg.err { color:var(--bad); }
+  .hidden { display:none !important; }
+  .appgrid { display:grid; gap:16px; }
+  .two { display:grid; grid-template-columns:1fr 1fr; gap:16px; }
+  @media (max-width:800px){ .two { grid-template-columns:1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>🏥 Hospital Management System</h1>
+  <div id="who"></div>
+</header>
+<main>
+  <section id="login" class="card">
+    <h2>Sign in</h2>
+    <form id="loginForm">
+      <label>Username <input name="username" value="reception" autocomplete="username"></label>
+      <label>Password <input name="password" type="password" value="reception123" autocomplete="current-password"></label>
+      <button>Sign in</button>
+    </form>
+    <p class="msg" style="color:var(--muted)">Demo accounts: admin / admin123, reception / reception123, dr.mehta / doctor123, rohan / patient123. API docs at <a href="/docs">/docs</a>.</p>
+    <p id="loginMsg" class="msg err"></p>
+  </section>
+
+  <div id="app" class="appgrid hidden">
+    <div id="stats" class="stats"></div>
+    <div class="two">
+      <section class="card">
+        <h2>Book appointment</h2>
+        <form id="bookForm">
+          <label>Patient <select name="patient_id" id="patientSel"></select></label>
+          <label>Doctor <select name="doctor_id" id="doctorSel"></select></label>
+          <label>Date <input type="date" name="appointment_date" id="dateIn" required></label>
+          <label>Slot <select name="time_slot" id="slotSel"></select></label>
+          <button>Book</button>
+        </form>
+        <p id="bookMsg" class="msg"></p>
+      </section>
+      <section class="card">
+        <h2>Ward occupancy</h2>
+        <table id="wards"><thead><tr><th>Ward</th><th class="num">Capacity</th><th class="num">Occupied</th><th class="num">Free</th></tr></thead><tbody></tbody></table>
+      </section>
+    </div>
+    <section class="card">
+      <h2>Appointments</h2>
+      <table id="appts"><thead><tr><th>#</th><th>Date</th><th>Slot</th><th>Patient</th><th>Doctor</th><th>Status</th><th></th></tr></thead><tbody></tbody></table>
+    </section>
+  </div>
+</main>
+<script>
+const $ = (s) => document.querySelector(s);
+let token = sessionStorage.getItem("hms_token");
+let patients = {}, doctors = {};
+
+async function api(path, opts = {}) {
+  const res = await fetch(path, { ...opts, headers: { "Content-Type": "application/json", ...(token ? { Authorization: "Bearer " + token } : {}) } });
+  const body = res.status === 204 ? null : await res.json();
+  if (!res.ok) throw new Error(typeof body?.detail === "string" ? body.detail : JSON.stringify(body?.detail));
+  return body;
+}
+
+function esc(v) { return String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
+
+$("#loginForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = new FormData(e.target);
+  try {
+    const r = await api("/auth/login", { method: "POST", body: JSON.stringify(Object.fromEntries(f)) });
+    token = r.access_token; sessionStorage.setItem("hms_token", token); start();
+  } catch (err) { $("#loginMsg").textContent = err.message; }
+});
+
+async function start() {
+  try {
+    const me = await api("/auth/me");
+    $("#who").innerHTML = `${esc(me.username)} (${esc(me.role)}) <button class="link" id="logout">Sign out</button>`;
+    $("#logout").onclick = () => { sessionStorage.removeItem("hms_token"); location.reload(); };
+    $("#login").classList.add("hidden"); $("#app").classList.remove("hidden");
+    const docs = await api("/doctors"); docs.forEach((d) => (doctors[d.doctor_id] = d));
+    $("#doctorSel").innerHTML = docs.map((d) => `<option value="${d.doctor_id}">${esc(d.name)} — ${esc(d.specialization)}</option>`).join("");
+    try {
+      const pats = await api("/patients"); pats.forEach((p) => (patients[p.patient_id] = p));
+      $("#patientSel").innerHTML = pats.map((p) => `<option value="${p.patient_id}">${esc(p.name)}</option>`).join("");
+    } catch { if (me.patient_id) { const p = await api(`/patients/${me.patient_id}`); patients[p.patient_id] = p; $("#patientSel").innerHTML = `<option value="${p.patient_id}">${esc(p.name)}</option>`; } }
+    $("#dateIn").valueAsDate = new Date(Date.now() + 86400000);
+    await Promise.all([loadSlots(), loadStats(), loadWards(), loadAppts()]);
+  } catch { sessionStorage.removeItem("hms_token"); token = null; }
+}
+
+async function loadSlots() {
+  const r = await api(`/doctors/${$("#doctorSel").value}/slots?date=${$("#dateIn").value}`);
+  $("#slotSel").innerHTML = r.available.map((s) => `<option>${esc(s)}</option>`).join("") || "<option disabled>No free slots</option>";
+}
+$("#doctorSel").addEventListener("change", loadSlots);
+$("#dateIn").addEventListener("change", loadSlots);
+
+async function loadStats() {
+  try {
+    const s = await api("/reports/dashboard");
+    const items = [["Patients", s.patients], ["Doctors", s.doctors], ["Live appointments", s.live_appointments], ["Admitted now", s.admitted_now], ["Revenue (₹)", Number(s.revenue).toLocaleString("en-IN")], ["Unpaid bills", s.unpaid_bills]];
+    $("#stats").innerHTML = items.map(([k, v]) => `<div class="stat"><b>${esc(v)}</b><span>${esc(k)}</span></div>`).join("");
+  } catch { $("#stats").innerHTML = ""; }
+}
+
+async function loadWards() {
+  try {
+    const w = await api("/wards");
+    $("#wards tbody").innerHTML = w.map((r) => `<tr><td>${esc(r.ward_name)}</td><td class="num">${r.capacity}</td><td class="num">${r.occupied}</td><td class="num">${r.free_beds}</td></tr>`).join("");
+  } catch { $("#wards").closest(".card").classList.add("hidden"); }
+}
+
+async function loadAppts() {
+  const a = await api("/appointments");
+  $("#appts tbody").innerHTML = a.slice().reverse().map((r) => `<tr><td>${r.appointment_id}</td><td>${esc(r.appointment_date)}</td><td>${esc(r.time_slot)}</td><td>${esc(patients[r.patient_id]?.name ?? r.patient_id)}</td><td>${esc(doctors[r.doctor_id]?.name ?? r.doctor_id)}</td><td>${esc(r.status)}</td><td>${["Booked", "In-Consultation"].includes(r.status) ? `<button data-cancel="${r.appointment_id}">Cancel</button>` : ""}</td></tr>`).join("");
+}
+
+$("#appts").addEventListener("click", async (e) => {
+  const id = e.target.dataset.cancel; if (!id) return;
+  try { await api(`/appointments/${id}/status`, { method: "PATCH", body: JSON.stringify({ status: "Cancelled" }) }); await Promise.all([loadAppts(), loadSlots(), loadStats()]); }
+  catch (err) { alert(err.message); }
+});
+
+$("#bookForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = Object.fromEntries(new FormData(e.target));
+  f.patient_id = +f.patient_id; f.doctor_id = +f.doctor_id;
+  try {
+    const r = await api("/appointments", { method: "POST", body: JSON.stringify(f) });
+    $("#bookMsg").className = "msg"; $("#bookMsg").textContent = `Booked appointment #${r.appointment_id}`;
+    await Promise.all([loadAppts(), loadSlots(), loadStats()]);
+  } catch (err) { $("#bookMsg").className = "msg err"; $("#bookMsg").textContent = err.message; }
+});
+
+if (token) start();
+</script>
+</body>
+</html>
